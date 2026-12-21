@@ -10,12 +10,46 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
+// EnableHeadless 让后端以无 GUI 方式运行（ant-browser --headless）。
+// 必须在 Start 之前调用。
+//
+// 约束：无头模式下 a.ctx 必须始终为 nil。后端里所有 Wails 运行时调用
+// （对话框、EventsEmit、Quit）都以 "a.ctx != nil" 作为可用性判断，一旦拿到
+// 非 nil 的普通 context，Wails 会直接 log.Fatalf 结束进程且不执行任何清理。
+// 后台任务改用独立的根上下文，不再借用 a.ctx。
+func (a *App) EnableHeadless() {
+	if a == nil {
+		return
+	}
+	a.headless = true
+	a.headlessQuit = make(chan struct{})
+}
+
+// HeadlessQuit 返回一个 channel，后端请求退出进程时（ForceQuit 等）会被关闭。
+// 仅在 EnableHeadless 之后有效，否则返回 nil。
+func (a *App) HeadlessQuit() <-chan struct{} {
+	if a == nil {
+		return nil
+	}
+	return a.headlessQuit
+}
+
+// IsHeadless 报告当前进程是否以无 GUI 方式运行。
+func (a *App) IsHeadless() bool {
+	return a != nil && a.headless
+}
+
 func (a *App) setRuntimeContext(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	a.runtimeMu.Lock()
-	a.ctx = ctx
+	if a.headless {
+		// 无头：不保存运行时上下文，只准备后台任务的根上下文。
+		a.ctx = nil
+	} else {
+		a.ctx = ctx
+	}
 	a.runtimeStopped = false
 	a.backgroundTasksBlocked = false
 	a.backgroundTaskCtx, a.backgroundTaskCancel = context.WithCancel(ctx)
@@ -44,7 +78,8 @@ func (a *App) startBackgroundTask(task func(context.Context)) error {
 	}
 
 	a.runtimeMu.Lock()
-	if a.ctx == nil {
+	// 运行时上下文未建立：GUI 模式看 a.ctx，无头模式 a.ctx 恒为 nil，看后台任务上下文。
+	if a.ctx == nil && !a.headless {
 		a.runtimeMu.Unlock()
 		return fmt.Errorf("应用上下文未初始化")
 	}
@@ -57,7 +92,12 @@ func (a *App) startBackgroundTask(task func(context.Context)) error {
 		return fmt.Errorf("应用正在维护")
 	}
 	if a.backgroundTaskCtx == nil || a.backgroundTaskCancel == nil {
-		a.backgroundTaskCtx, a.backgroundTaskCancel = context.WithCancel(a.ctx)
+		if a.headless {
+			// 无头模式 a.ctx 恒为 nil，后台任务的根上下文不能从它派生。
+			a.backgroundTaskCtx, a.backgroundTaskCancel = context.WithCancel(context.Background())
+		} else {
+			a.backgroundTaskCtx, a.backgroundTaskCancel = context.WithCancel(a.ctx)
+		}
 	}
 	taskCtx := a.backgroundTaskCtx
 	a.backgroundTasks.Add(1)
@@ -152,6 +192,15 @@ func (a *App) emitRuntimeEventWithContext(ctx context.Context, eventName string,
 
 func (a *App) runtimeQuit() {
 	if a == nil {
+		return
+	}
+	if a.headless {
+		// 无头模式没有 Wails 事件循环可以 Quit，改为通知入口进程结束等待。
+		a.quitOnce.Do(func() {
+			if a.headlessQuit != nil {
+				close(a.headlessQuit)
+			}
+		})
 		return
 	}
 	a.runtimeMu.RLock()

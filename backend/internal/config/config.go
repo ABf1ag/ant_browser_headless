@@ -106,6 +106,18 @@ type Config struct {
 	Automation         AutomationConfig         `yaml:"automation"`
 	Backup             BackupConfig             `yaml:"backup"`
 	Update             UpdateConfig             `yaml:"update,omitempty"`
+
+	// overrides 保存仅对本次运行生效的配置覆盖：键是点号路径，值是覆盖前的磁盘内容。
+	// 运行期任何一次 Save 写盘时都会把这些键还原（见 ApplyOverride / SaveLocked），所以
+	// 命令行参数不会被持久化到 config.yaml。该字段不参与序列化。
+	overrides map[string]overrideSnapshot `yaml:"-"`
+}
+
+// overrideSnapshot 是某个被覆盖配置键的磁盘原始状态。
+// present 为 false 表示磁盘上原本没有这个键（写盘时应删除）。
+type overrideSnapshot struct {
+	present bool
+	value   interface{}
 }
 
 // SourceAlignPair 一次对齐明细：旧节点名 → 新节点名及匹配方式。

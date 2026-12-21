@@ -50,6 +50,20 @@ func Stop(a *App, ctx context.Context) {
 	a.shutdown(ctx)
 }
 
+// QuitHeadless 在无头模式下执行完整关闭并返回：连同已打开的浏览器实例、代理内核、
+// 本地接口服务、数据库一起停止（等价于 GUI 托盘的"退出"）。幂等，可安全重复调用。
+func (a *App) QuitHeadless() {
+	if a == nil {
+		return
+	}
+	logger.New("App").Info("无头进程正在关闭...")
+	// ForceQuit 会设置完整退出模式并停止全部运行时服务；无头模式下它最后的
+	// runtimeQuit 只会关闭 headlessQuit，不会重复触发关闭流程。
+	a.ForceQuit()
+	// GUI 模式下由 Wails 的 OnShutdown 收尾；无头模式没有这一步，在这里补上。
+	a.finalizeShutdown()
+}
+
 func platformSupportsTrayCloseFlow() bool {
 	return platformSupportsTrayCloseFlowForOS(goruntime.GOOS)
 }

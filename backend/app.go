@@ -8,6 +8,7 @@ import (
 	"ant-chrome/backend/internal/launchcode"
 	"ant-chrome/backend/internal/logger"
 	"ant-chrome/backend/internal/proxy"
+	"ant-chrome/internal/cli"
 	"context"
 	"strings"
 	"sync"
@@ -41,6 +42,15 @@ type App struct {
 	proxySourceRefreshScheduler *proxySourceRefreshScheduler
 	appRoot                     string
 	version                     string
+	// headless 为 true 表示进程不带 GUI 运行（ant-browser --headless）：
+	// 此时 a.ctx 必须始终为 nil，任何 Wails 运行时调用都会让进程 log.Fatalf 退出。
+	headless bool
+	// headlessQuit 在无头模式下由 runtimeQuit 触发，通知入口进程结束等待并走完整关闭流程。
+	headlessQuit chan struct{}
+	quitOnce     sync.Once
+	// cliOverrides 是命令行给出的配置覆盖项；startup 每次都会重新读取配置文件，
+	// 所以覆盖必须在读取之后、创建接口服务之前应用，见 ApplyConfigOverrides。
+	cliOverrides *cli.Options
 
 	forceQuit                   bool
 	quitMode                    quitMode

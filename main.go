@@ -2,14 +2,17 @@ package main
 
 import (
 	"ant-chrome/backend"
+	"ant-chrome/internal/cli"
 	"ant-chrome/internal/lifecycle"
 	"ant-chrome/internal/singleinstance"
 	"ant-chrome/internal/windowsizing"
 	"context"
 	"embed"
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
@@ -92,6 +95,23 @@ func (a *App) shouldBlockClose(ctx context.Context) bool {
 	return backend.ShouldBlockClose(a.App, ctx)
 }
 
+// runHeadless 在不创建 GUI 窗口的情况下运行后端，直到进程收到退出信号。
+// 结束时会连同浏览器实例、代理内核一起完整关闭，然后以对应退出码结束进程。
+func runHeadless(app *App, opts cli.Options) {
+	app.EnableHeadless()
+	app.SetCLIOverrides(opts)
+
+	// 把退出信号转成 channel 事件交给后端处理，由后端完成完整关闭后再退出；
+	// 否则 Go 的默认行为会在收到信号时直接结束进程，浏览器实例会成为孤儿进程。
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, headlessSignals()...)
+
+	result := app.RunHeadless(opts, signals)
+	if result.Err != nil {
+		os.Exit(1)
+	}
+}
+
 func (a *App) BrowserExtensionManualInstallGuide(query string) (backend.BrowserExtensionManualInstallGuide, error) {
 	return a.App.BrowserExtensionManualInstallGuide(query)
 }
@@ -141,6 +161,17 @@ func (a *App) BackupListLocalBackups(directory string) ([]backend.BackupLocalHis
 }
 
 func main() {
+	// 命令行参数先于一切：--help 不需要启动任何东西，--headless 不创建 GUI 窗口。
+	cliOptions, cliErr := cli.Parse(os.Args[1:])
+	if cliErr != nil {
+		fmt.Fprintf(os.Stderr, "参数错误: %v\n\n%s\n", cliErr, cli.HelpText)
+		os.Exit(2)
+	}
+	if cliOptions.Help {
+		fmt.Print(cli.HelpText)
+		return
+	}
+
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			lifecycle.LogPanic(appRoot, "process.panic", recovered)
@@ -251,6 +282,12 @@ func main() {
 
 	// 创建应用实例
 	app := NewApp(appRoot, buildVersion)
+
+	// 无头模式：不创建窗口，只运行后端，直到收到退出信号。
+	if cliOptions.Headless {
+		runHeadless(app, cliOptions)
+		return
+	}
 
 	var wailsCtx context.Context
 	startupReached := make(chan struct{})

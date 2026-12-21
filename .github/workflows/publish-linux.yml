@@ -13,6 +13,10 @@ on:
         description: 版本号，例如 1.9.1；留空则读取 wails.json
         required: false
         type: string
+  # 推送到 master 即自动编译 Linux 包；产物在该次运行的 Artifacts 里下载，不创建 tag 或 Release。
+  push:
+    branches:
+      - master
 
 permissions:
   contents: read

@@ -20,15 +20,41 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
+// startupFatal 记录启动阶段的致命错误。调用方随后应中止启动流程。
+//
+// Wails 的 runtime.LogFatal 在 ctx 未携带 Wails logger 时会直接 log.Fatalf 结束进程，
+// 不执行任何清理（数据库、代理子进程都不会关闭）。无 GUI 运行时（a.headless 或 ctx 为 nil）
+// 改为写日志并返回，由入口负责完整关闭后以非零码退出；GUI 模式保持原有行为。
+func (a *App) startupFatal(ctx context.Context, message string) {
+	if a.headless || ctx == nil {
+		logger.New("App").Error(message)
+		return
+	}
+	runtime.LogFatal(ctx, message)
+}
+
+// StartupReady 报告后端启动流程是否已完整执行（无头入口据此判断是否可以继续运行）。
+func (a *App) StartupReady() bool {
+	return a != nil && a.startupReady.Load()
+}
+
 // startup 应用启动时调用
 func (a *App) startup(ctx context.Context) {
 	a.setRuntimeContext(ctx)
 	if err := apppath.EnsureWritableLayout(a.appRoot); err != nil {
-		runtime.LogFatal(ctx, fmt.Sprintf("初始化 Linux 用户数据目录失败: %v", err))
+		a.startupFatal(ctx, fmt.Sprintf("初始化 Linux 用户数据目录失败: %v", err))
 		return
 	}
 
 	cfg := a.startupLoadConfig()
+	// 命令行覆盖只对本次运行生效，必须在读取配置文件之后、创建接口服务之前应用。
+	// 覆盖项语法无效时不能带着"用户以为生效了"的配置继续运行：直接中止启动。
+	if a.cliOverrides != nil {
+		if overrideErr := ApplyConfigOverrides(cfg, *a.cliOverrides); overrideErr != nil {
+			a.startupFatal(ctx, fmt.Sprintf("命令行配置覆盖无效: %v", overrideErr))
+			return
+		}
+	}
 	a.config = cfg
 	a.applyRuntimeConfig(cfg.Runtime)
 
@@ -52,7 +78,7 @@ func (a *App) startup(ctx context.Context) {
 	db, recovery, err := a.startupInitDatabase(cfg)
 	if err != nil {
 		log.Error("初始化数据库失败", logger.F("error", err))
-		runtime.LogFatal(ctx, fmt.Sprintf("初始化数据库失败: %v", err))
+		a.startupFatal(ctx, fmt.Sprintf("初始化数据库失败: %v", err))
 		return
 	}
 	a.db = db
@@ -73,7 +99,7 @@ func (a *App) startup(ctx context.Context) {
 	if err := a.startupInitManagers(cfg, db); err != nil {
 		log.Error("浏览器数据初始化失败", logger.F("error", err))
 		_ = db.Close()
-		runtime.LogFatal(ctx, fmt.Sprintf("浏览器数据初始化失败: %v", err))
+		a.startupFatal(ctx, fmt.Sprintf("浏览器数据初始化失败: %v", err))
 		return
 	}
 	a.startupInitLaunchCode(log)
