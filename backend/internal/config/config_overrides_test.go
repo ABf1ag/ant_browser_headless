@@ -42,10 +42,10 @@ func TestApplyOverrideChangesValueInMemory(t *testing.T) {
 func TestSaveDoesNotPersistOverrides(t *testing.T) {
 	cfg := loadTestConfig(t)
 	for key, value := range map[string]string{
-		"launch_server.port":        "20000",
+		"launch_server.port":         "20000",
 		"launch_server.auth.enabled": "true",
 		"launch_server.auth.api_key": "secret-from-command-line",
-		"logging.level":             "debug",
+		"logging.level":              "debug",
 	} {
 		if err := cfg.ApplyOverride(key, value); err != nil {
 			t.Fatalf("ApplyOverride(%s): %v", key, err)
@@ -263,5 +263,102 @@ func TestSaveWithoutOverridesIsUnchanged(t *testing.T) {
 	}
 	if len(reloaded.overrides) != 0 {
 		t.Errorf("overrides = %v, want empty after load", reloaded.overrides)
+	}
+}
+
+func writeTestFile(t *testing.T, dir, name, content string) string {
+	t.Helper()
+	path := filepath.Join(dir, name)
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// --config 指定的文件：写了的项生效，没写的保持默认值。
+func TestApplyFileOverridesOnlyWhatItLists(t *testing.T) {
+	dir := t.TempDir()
+	path := writeTestFile(t, dir, "fp.yaml", "browser:\n  default_fingerprint_args:\n    - --fingerprint-brand=Chrome\n    - --fingerprint-platform=win32\nlaunch_server:\n  port: 20222\n")
+	cfg := loadTestConfig(t)
+	if err := cfg.ApplyFile(path); err != nil {
+		t.Fatalf("ApplyFile: %v", err)
+	}
+	want := []string{"--fingerprint-brand=Chrome", "--fingerprint-platform=win32"}
+	if len(cfg.Browser.DefaultFingerprintArgs) != len(want) || cfg.Browser.DefaultFingerprintArgs[1] != want[1] {
+		t.Errorf("DefaultFingerprintArgs = %v, want %v", cfg.Browser.DefaultFingerprintArgs, want)
+	}
+	if cfg.LaunchServer.Port != 20222 {
+		t.Errorf("Port = %d, want 20222", cfg.LaunchServer.Port)
+	}
+	if len(cfg.Browser.DefaultLaunchArgs) != len(DefaultConfig().Browser.DefaultLaunchArgs) {
+		t.Errorf("an unlisted setting changed: DefaultLaunchArgs = %v", cfg.Browser.DefaultLaunchArgs)
+	}
+}
+
+// 选用的配置文件只对本次运行生效：默认的 config.yaml 不能被它的内容改动。
+func TestApplyFileIsNotPersisted(t *testing.T) {
+	dir := t.TempDir()
+	path := writeTestFile(t, dir, "fp.yaml", "browser:\n  default_fingerprint_args:\n    - --fingerprint-platform=win32\n")
+	cfg := loadTestConfig(t)
+	if err := cfg.ApplyFile(path); err != nil {
+		t.Fatalf("ApplyFile: %v", err)
+	}
+	configPath := filepath.Join(dir, "config.yaml")
+	if err := cfg.Save(configPath); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	reloaded, err := Load(configPath)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	defaults := DefaultConfig()
+	if len(reloaded.Browser.DefaultFingerprintArgs) != len(defaults.Browser.DefaultFingerprintArgs) {
+		t.Errorf("the selected file was persisted to config.yaml: %v", reloaded.Browser.DefaultFingerprintArgs)
+	}
+	// 内存里仍然是选用的值。
+	if len(cfg.Browser.DefaultFingerprintArgs) != 1 {
+		t.Errorf("in-memory config lost the selected file: %v", cfg.Browser.DefaultFingerprintArgs)
+	}
+}
+
+func TestApplyFileErrors(t *testing.T) {
+	dir := t.TempDir()
+	unknown := writeTestFile(t, dir, "unknown.yaml", "browser:\n  core_root: /usr/lib/chromium\n")
+	wrongType := writeTestFile(t, dir, "type.yaml", "launch_server:\n  port: not-a-number\n")
+	broken := writeTestFile(t, dir, "broken.yaml", "launch_server:\n  port: [1\n")
+	for name, path := range map[string]string{
+		"unknown key": unknown,
+		"wrong type":  wrongType,
+		"broken yaml": broken,
+		"missing":     filepath.Join(dir, "nope.yaml"),
+		"empty path":  "  ",
+	} {
+		cfg := loadTestConfig(t)
+		err := cfg.ApplyFile(path)
+		if err == nil {
+			t.Errorf("%s: ApplyFile succeeded, want an error", name)
+			continue
+		}
+		if !strings.Contains(err.Error(), "配置文件") {
+			t.Errorf("%s: error does not mention the config file: %v", name, err)
+		}
+		if strings.Contains(err.Error(), "--set") {
+			t.Errorf("%s: error mentions --set, which the user did not type: %v", name, err)
+		}
+		if len(cfg.overrides) != 0 && name != "unknown key" {
+			t.Errorf("%s: a failed ApplyFile left overrides behind: %v", name, cfg.overrides)
+		}
+	}
+}
+
+// 空文件或只有注释的文件不做任何改动。
+func TestApplyFileEmpty(t *testing.T) {
+	cfg := loadTestConfig(t)
+	before := cfg.LaunchServer.Port
+	if err := cfg.ApplyFile(writeTestFile(t, t.TempDir(), "e.yaml", "# nothing here\n")); err != nil {
+		t.Fatalf("ApplyFile: %v", err)
+	}
+	if cfg.LaunchServer.Port != before || len(cfg.overrides) != 0 {
+		t.Errorf("an empty file changed the config: port=%d overrides=%v", cfg.LaunchServer.Port, cfg.overrides)
 	}
 }

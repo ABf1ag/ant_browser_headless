@@ -166,6 +166,111 @@ func (c *Config) ApplyOverride(key, value string) error {
 	return nil
 }
 
+// ApplyFile 把 path 指向的配置文件中的每一项当作覆盖应用到 c 上，规则与 ApplyOverride 相同：
+// 只对本次运行生效，之后任何 Save 都会写回原始值，所以默认的 config.yaml 不会被改动，
+// 选用的文件内容也不会被写进去。
+//
+// 与"用整个文件替换配置"不同，这里是逐项合并：文件里没有写的项保持原值。
+// 文件里出现默认配置中不存在的路径时返回错误，避免写错的项被悄悄忽略。
+func (c *Config) ApplyFile(path string) error {
+	if c == nil {
+		return fmt.Errorf("配置未加载")
+	}
+	path = strings.TrimSpace(path)
+	if path == "" {
+		return fmt.Errorf("配置文件路径不能为空")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return fmt.Errorf("配置文件不存在: %s", path)
+		}
+		return fmt.Errorf("读取配置文件失败: %s: %w", path, err)
+	}
+	var document map[string]interface{}
+	if err := yaml.Unmarshal(data, &document); err != nil {
+		return fmt.Errorf("解析配置文件失败: %s: %w", path, err)
+	}
+	if document == nil {
+		return nil
+	}
+
+	// 先在配置的副本上完整应用一遍：有任何一项出错时，真正的配置不会留下部分改动。
+	trial := *c
+	trial.overrides = cloneOverrides(c.overrides)
+	if err := trial.applyFileDocument(path, document); err != nil {
+		return err
+	}
+	return c.applyFileDocument(path, document)
+}
+
+// applyFileDocument 把 document 中的每一项作为覆盖应用到 c 上。
+func (c *Config) applyFileDocument(path string, document map[string]interface{}) error {
+	// 用于判断文件里的路径在当前配置中是否存在。
+	current, err := c.toDocument()
+	if err != nil {
+		return err
+	}
+
+	var paths []string
+	collectLeafPaths(document, nil, &paths)
+	// 固定顺序：报错信息稳定，且父级路径先于子级路径被处理。
+	sort.Strings(paths)
+	for _, key := range paths {
+		// backup 段保存时会被清空账号、密码等敏感项（见 sanitizeBackupConfig），
+		// 所以任何配置文件里的 backup 段都是残缺的；照搬它只会把默认值清掉，这里不合并。
+		if key == "backup" || strings.HasPrefix(key, "backup.") {
+			continue
+		}
+		parts, pathErr := splitOverridePath(key)
+		if pathErr != nil {
+			return fmt.Errorf("配置文件 %s 中存在无效的路径: %w", path, pathErr)
+		}
+		if _, exists := lookupPath(current, parts); !exists {
+			return fmt.Errorf("配置文件 %s 中的 %s 在默认配置中不存在", path, key)
+		}
+		value, _ := lookupPath(document, parts)
+		if overrideErr := c.ApplyOverride(key, encodeOverrideValue(value)); overrideErr != nil {
+			// ApplyOverride 的说明是按命令行 --set 写的；这里换成针对配置文件的说法。
+			detail := strings.TrimSpace(strings.TrimPrefix(overrideErr.Error(), "--set "+key+" "))
+			return fmt.Errorf("配置文件 %s 中的 %s 无法应用: %s", path, key, detail)
+		}
+	}
+	return nil
+}
+
+func cloneOverrides(source map[string]overrideSnapshot) map[string]overrideSnapshot {
+	if source == nil {
+		return nil
+	}
+	cloned := make(map[string]overrideSnapshot, len(source))
+	for key, value := range source {
+		cloned[key] = value
+	}
+	return cloned
+}
+
+// collectLeafPaths 把嵌套 map 展开成点号路径；数组与标量都视为叶子。
+func collectLeafPaths(node map[string]interface{}, prefix []string, out *[]string) {
+	for key, value := range node {
+		parts := append(append([]string{}, prefix...), key)
+		if child, ok := value.(map[string]interface{}); ok {
+			collectLeafPaths(child, parts, out)
+		} else {
+			*out = append(*out, strings.Join(parts, "."))
+		}
+	}
+}
+
+// encodeOverrideValue 把配置文件里的值转换成 ApplyOverride 接受的形式：JSON 优先。
+func encodeOverrideValue(value interface{}) string {
+	data, err := json.Marshal(value)
+	if err != nil {
+		return ""
+	}
+	return string(data)
+}
+
 // toDocument 把配置转成通用 map，用于按路径读写配置键。
 func (c *Config) toDocument() (map[string]interface{}, error) {
 	data, err := yaml.Marshal(c)

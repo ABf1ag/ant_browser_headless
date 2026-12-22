@@ -165,3 +165,33 @@ func TestNoArgumentsKeepsGUIBehaviour(t *testing.T) {
 		t.Fatalf("expected zero options, got %+v", opts)
 	}
 }
+
+func TestParseConfigFile(t *testing.T) {
+	for _, args := range [][]string{
+		{"--headless", "--config", "./profiles/win.yaml"},
+		{"--headless", "--config=./profiles/win.yaml"},
+	} {
+		opts, err := Parse(args)
+		if err != nil {
+			t.Fatalf("Parse(%v): %v", args, err)
+		}
+		if opts.ConfigFile != "./profiles/win.yaml" {
+			t.Errorf("Parse(%v): ConfigFile = %q", args, opts.ConfigFile)
+		}
+	}
+	if !strings.Contains(HelpText, "--config") {
+		t.Error("help text does not mention --config")
+	}
+}
+
+func TestParseConfigFileErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"--config"},
+		{"--config", "  "},
+		{"--config", "a.yaml", "--config", "b.yaml"},
+	} {
+		if _, err := Parse(args); err == nil {
+			t.Errorf("Parse(%v) succeeded, want an error", args)
+		}
+	}
+}

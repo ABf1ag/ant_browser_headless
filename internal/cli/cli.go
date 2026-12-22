@@ -23,6 +23,8 @@ type Options struct {
 	Port int
 	// APIKey 非空时启用本地接口鉴权（launch_server.auth）。
 	APIKey string
+	// ConfigFile 非空时用这个配置文件覆盖默认配置（只对本次运行生效）。
+	ConfigFile string
 
 	// Sets 是通用配置覆盖项，形如 "logging.level=debug"，按书写顺序依次应用。
 	// 语法：点号路径对应 config.yaml 的层级，值按 JSON 解析，失败则按字符串处理。
@@ -137,6 +139,20 @@ func Parse(args []string) (Options, error) {
 				return opts, errf("参数 --api-key 的值不能为空")
 			}
 			opts.APIKey = value
+
+		case "--config":
+			value, err := takeValue()
+			if err != nil {
+				return opts, err
+			}
+			value = strings.TrimSpace(value)
+			if value == "" {
+				return opts, errf("参数 --config 的值不能为空")
+			}
+			if len(opts.ConfigFile) > 0 {
+				return opts, errf("参数 --config 只能指定一次")
+			}
+			opts.ConfigFile = value
 
 		case "--set":
 			value, err := takeValue()
@@ -287,6 +303,7 @@ const HelpText = `ant-browser 浏览器实例管理器
   --port <端口>              本地接口端口（对应 launch_server.port）
   --api-key <密钥>           启用本地接口鉴权，请求需携带 X-Ant-Api-Key 头
   --set <路径=值>            覆盖配置文件中的任意项，可重复，例如 --set logging.level=debug
+  --config <文件>            用指定的配置文件覆盖默认配置，可用来在多套配置之间切换
   -h, --help                 显示本帮助
 
 实例参数（描述一个实例；不存在则创建，同名已存在则更新其配置）:
@@ -306,8 +323,18 @@ const HelpText = `ant-browser 浏览器实例管理器
   ant-browser --headless --port 19876
   ant-browser --headless --profile shop1 --code SHOP1 --proxy socks5://127.0.0.1:1080 --launch
   ant-browser --headless --profile shop1 --arg --no-sandbox --url https://example.com --launch
+  ant-browser --headless --config ./profiles/win-chrome.yaml --profile shop1 --launch
 
 说明:
+  --config <文件>: 文件里写了的项会覆盖默认配置，没写的项保持默认值；它只对本次运行生效，
+                   默认的 config.yaml 不会被改动。文件里的项必须与默认配置中的名称一致，
+                   例如 browser.default_fingerprint_args；布尔值请写 true / false。
+  示例:
+    browser:
+      default_fingerprint_args:
+        - --fingerprint-brand=Chrome
+        - --fingerprint-platform=win32
+
   实例参数只描述"这一个"实例，并通过与本地接口相同的校验和存储流程生效；
   其它实例仍可通过本地接口（http://127.0.0.1:<端口>/api/profiles）管理。
   浏览器内核自身仍需要一个显示环境；在无桌面的服务器上请配合 Xvfb 使用。

@@ -31,6 +31,14 @@ func ApplyConfigOverrides(cfg *config.Config, opts cli.Options) error {
 		return fmt.Errorf("配置尚未加载")
 	}
 
+	// 先应用 --config 指定的配置文件，再应用 --port / --api-key / --set：
+	// 这样单条命令行参数总是优先于配置文件里的同名项。
+	if path := strings.TrimSpace(opts.ConfigFile); path != "" {
+		if err := cfg.ApplyFile(path); err != nil {
+			return err
+		}
+	}
+
 	if opts.Port > 0 {
 		if err := cfg.ApplyOverride("launch_server.port", strconv.Itoa(opts.Port)); err != nil {
 			return err
