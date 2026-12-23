@@ -136,7 +136,7 @@ curl -s $BASE/api/users/user-1001/instances
 | `POST` | `/api/instances/{id}/resume` | 恢复 |
 | `POST` | `/api/instances/{id}/reload` | 重新读取定义文件；`?restart=true` 时正在运行的实例立即重启 |
 | `POST` | `/api/instances/{id}/reseed` | 更换指纹种子并重启 |
-| `GET` | `/api/instances/{id}/logs` | 启动参数和最近的错误输出 |
+| `GET` | `/api/instances/{id}/logs` | 启动参数和最近的错误输出。`stderr` 是浏览器最近一次退出（启动失败或崩溃）前的最后几十行；实例运行中时为空 |
 | `POST` | `/api/users/{owner}/online` | 用户上线，预热其 `warmupOnOnline` 实例 |
 | `POST` | `/api/users/{owner}/offline` | 用户下线，其实例的闲置时限缩短为 5 分钟 |
 | `GET` | `/api/users/{owner}/instances` | 该用户的实例 |

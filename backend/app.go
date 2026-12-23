@@ -84,16 +84,18 @@ type App struct {
 	proxyFailoverLastAt  map[string]time.Time
 	proxyFailoverCount   map[string]int
 	// instanceGate 实例并发启动闸门（安全控制），见 app_instance_launch_gate.go。
-	instanceGate                  *instanceLaunchGate
-	instanceGateOnce              sync.Once
-	profileBridgeRefs             map[string]profileProxyBridgeRef
-	deferredStartTargetsMu        sync.Mutex
-	deferredStartTargets          map[string]deferredStartTargetsPlan
-	automationTargetMu            sync.Mutex
-	automationTargetCursor        map[string]string
-	profileWindowMarkersMu        sync.Mutex
-	profileWindowMarkers          map[string]*profileWindowMarker
-	browserProcessMonitors        map[string]*browserProcessMonitor
+	instanceGate           *instanceLaunchGate
+	instanceGateOnce       sync.Once
+	profileBridgeRefs      map[string]profileProxyBridgeRef
+	deferredStartTargetsMu sync.Mutex
+	deferredStartTargets   map[string]deferredStartTargetsPlan
+	automationTargetMu     sync.Mutex
+	automationTargetCursor map[string]string
+	profileWindowMarkersMu sync.Mutex
+	profileWindowMarkers   map[string]*profileWindowMarker
+	browserProcessMonitors map[string]*browserProcessMonitor
+	// failedBrowserMonitors 保存最近一次启动失败的浏览器的进程记录，供实例服务模式的日志接口读取错误输出。
+	failedBrowserMonitors         map[string]*browserProcessMonitor
 	backupLocalConfigPathOverride string
 	stopServicesOnce              sync.Once
 	finalizeOnce                  sync.Once

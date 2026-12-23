@@ -34,9 +34,5 @@ func browserStartFailureHint(monitor *browserProcessMonitor) string {
 	if tail == "" {
 		return ""
 	}
-	lines := strings.Split(tail, "\n")
-	if len(lines) > 5 {
-		lines = lines[len(lines)-5:]
-	}
-	return "浏览器输出：" + strings.Join(lines, " | ")
+	return "浏览器输出：" + browserStderrSummary(tail, 5)
 }

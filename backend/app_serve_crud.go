@@ -115,6 +115,7 @@ func (a *App) serveInstanceDelete(id string, purge bool) error {
 	a.browserMgr.Mutex.Lock()
 	// 只移除本服务登记的配置；上次运行遗留的运行时信息随配置一起丢弃。
 	delete(a.browserMgr.Profiles, profileID)
+	delete(a.failedBrowserMonitors, profileID)
 	a.browserMgr.Mutex.Unlock()
 	if purge {
 		if err := os.RemoveAll(a.resolveUserDataDirFor(current)); err != nil {
@@ -170,20 +171,49 @@ func (a *App) resolveUserDataDirFor(definition instance.Instance) string {
 	return definition.ResolvedUserDataDir(a.resolveAppPath(a.userDataRoot()))
 }
 
-// serveInstanceStderr 返回实例最近的浏览器错误输出。实例仍在运行时没有可用的输出，返回空串：
-// 进程监控要等进程退出后才能给出完整的错误输出，直接读取会一直阻塞到实例退出。
+// serveInstanceStderr 返回实例最近的浏览器错误输出，没有可用的输出时返回空串。
+// 优先返回最近一次启动失败时保存的输出；实例已停止且进程记录仍在时，返回它退出前的输出。
+// 实例仍在运行时没有可用的输出：进程监控要等进程退出后才能给出完整的错误输出，直接读取会一直阻塞。
 func (a *App) serveInstanceStderr(id string) string {
 	definition, ok := a.serveDefinition(id)
 	if !ok {
 		return ""
 	}
 	a.browserMgr.Mutex.Lock()
-	monitor := a.browserProcessMonitors[definition.ProfileID]
+	monitor := a.failedBrowserMonitors[definition.ProfileID]
+	if monitor == nil {
+		monitor = a.browserProcessMonitors[definition.ProfileID]
+	}
 	a.browserMgr.Mutex.Unlock()
 	if monitor == nil || !monitor.HasExited() {
 		return ""
 	}
 	return monitor.Result().StderrTail
+}
+
+// retainFailedBrowserStderr 保存最近一次启动失败的浏览器的进程记录，供日志接口读取错误输出。
+func (a *App) retainFailedBrowserStderr(profileID string) {
+	a.browserMgr.Mutex.Lock()
+	defer a.browserMgr.Mutex.Unlock()
+	a.retainFailedBrowserStderrUnlocked(profileID, a.browserProcessMonitors[profileID])
+}
+
+// retainFailedBrowserStderrUnlocked 保存指定进程记录（调用方需持有 browserMgr.Mutex）。
+func (a *App) retainFailedBrowserStderrUnlocked(profileID string, monitor *browserProcessMonitor) {
+	if monitor == nil {
+		return
+	}
+	if a.failedBrowserMonitors == nil {
+		a.failedBrowserMonitors = make(map[string]*browserProcessMonitor)
+	}
+	a.failedBrowserMonitors[profileID] = monitor
+}
+
+// discardFailedBrowserStderr 清除保存的启动失败记录。实例成功启动或被删除时调用。
+func (a *App) discardFailedBrowserStderr(profileID string) {
+	a.browserMgr.Mutex.Lock()
+	delete(a.failedBrowserMonitors, profileID)
+	a.browserMgr.Mutex.Unlock()
 }
 
 // serveInstanceLogFile 目前没有单独的实例日志文件，返回空串。

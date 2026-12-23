@@ -26,7 +26,9 @@ func (a *App) serveInstanceStart(id string, params *InstanceStartParams) (*Brows
 	}
 	startURLs := append([]string{}, definition.StartURLs...)
 	skipDefault := len(startURLs) > 0
-	extraArgs := append([]string{}, definition.LaunchArgs...)
+	// 定义里的 launchArgs 已经在浏览器管理器的实例配置中，启动时会自动带上，这里不再重复传入；
+	// 否则同一组参数会在命令行里出现两次。
+	extraArgs := []string{}
 	if definition.Headless {
 		extraArgs = append(extraArgs, "--headless=new")
 	}
@@ -44,8 +46,12 @@ func (a *App) serveInstanceStart(id string, params *InstanceStartParams) (*Brows
 	input.ProcessGroup = true
 	profile, err := a.startBrowserInstanceWithInput(input)
 	if err != nil {
+		// 实例服务模式没有界面，日志接口是查看启动失败的唯一途径：保留这次失败浏览器的错误输出。
+		a.retainFailedBrowserStderr(profileID)
 		return profile, err
 	}
+	// 启动成功后，上一次失败留下的错误输出不再有参考价值。
+	a.discardFailedBrowserStderr(profileID)
 	a.instanceStates.touch(profileID, time.Now())
 	return profile, nil
 }

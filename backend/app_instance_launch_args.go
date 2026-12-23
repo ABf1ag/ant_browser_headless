@@ -130,6 +130,9 @@ func (a *App) markProfileStoppedLocked(profileId string, profile *BrowserProfile
 	if profile == nil {
 		return
 	}
+	// 实例服务模式没有界面，日志接口是查看实例为什么退出的唯一途径。清除运行记录前，
+	// 把这次进程的记录转存到失败记录里，日志接口才能读到浏览器退出前的错误输出。
+	a.retainFailedBrowserStderrUnlocked(profileId, a.browserProcessMonitors[profileId])
 	delete(a.browserProcessMonitors, profileId)
 	a.stopProfileWindowMarker(profileId)
 	profile.WindowMarkerCode = ""
