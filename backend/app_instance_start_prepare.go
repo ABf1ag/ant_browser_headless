@@ -21,6 +21,12 @@ type browserStartInput struct {
 	TemporaryProxyID      string
 	TemporaryProxyConfig  string
 	RejectExistingRuntime bool
+	// DebugPort 是本次启动使用的调试端口；0 表示随机分配。
+	DebugPort int
+	// DisableDebugPort 为 true 时不分配调试端口（实例定义 cdp: false）。
+	DisableDebugPort bool
+	// ProcessGroup 为 true 时让浏览器进程成为进程组组长，便于按进程组暂停、恢复和结束整棵进程树。
+	ProcessGroup bool
 }
 
 type browserStartPlan struct {
@@ -159,7 +165,18 @@ func (a *App) prepareBrowserStartPlan(input browserStartInput, profile *BrowserP
 		browserLightStartEnabled(a.config),
 	)
 
+	// 实例定义指定了固定调试端口（cdpPort）时直接使用；否则随机分配一个空闲端口。
+	// cdp: false 的实例不分配调试端口，自动化工具无法连接它，状态检测只能依靠进程。
 	assignedDebugPort, err := nextAvailablePort()
+	if input.DisableDebugPort {
+		assignedDebugPort, err = 0, nil
+	} else if input.DebugPort > 0 {
+		if !isDebugPortAvailable(input.DebugPort) {
+			err = fmt.Errorf("端口 %d 已被占用", input.DebugPort)
+		} else {
+			assignedDebugPort = input.DebugPort
+		}
+	}
 	if err != nil {
 		if releaseProxyBridge {
 			a.releaseProxyBridgeRef(acquiredProxyBridge)
@@ -395,9 +412,11 @@ func (a *App) prepareBrowserLaunchContext(input browserStartInput, profile *Brow
 func buildBrowserLaunchArgs(userDataDir string, debugPort int, effectiveProxy string, fingerprintLaunchArgs []string, sanitizedProfileLaunchArgs []string, sanitizedExtraLaunchArgs []string, extensionPaths []string, launchTargets []string, restoreLastSession bool) []string {
 	args := []string{
 		fmt.Sprintf("--user-data-dir=%s", userDataDir),
-		fmt.Sprintf("--remote-debugging-port=%d", debugPort),
-		"--disable-session-crashed-bubble",
 	}
+	if debugPort > 0 {
+		args = append(args, fmt.Sprintf("--remote-debugging-port=%d", debugPort))
+	}
+	args = append(args, "--disable-session-crashed-bubble")
 	if restoreLastSession {
 		args = append(args, "--restore-last-session")
 	}

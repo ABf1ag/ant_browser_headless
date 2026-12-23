@@ -17,6 +17,9 @@ func (a *App) startBrowserProfileWithPlan(input browserStartInput, plan *browser
 
 	cmd := exec.Command(plan.chromeBinaryPath, plan.args...)
 	cmd.Dir = filepath.Dir(plan.chromeBinaryPath)
+	if input.ProcessGroup {
+		setProcessGroup(cmd)
+	}
 
 	monitor, err := newBrowserProcessMonitor(cmd)
 	if err != nil {
@@ -61,6 +64,40 @@ func (a *App) startBrowserProfileWithPlan(input browserStartInput, plan *browser
 		}
 	}()
 	monitor.Start()
+
+	// cdp: false 的实例没有调试端口，无法等待接口就绪：进程存活一小段时间后即视为已启动。
+	if input.DisableDebugPort {
+		if !waitForBrowserProcessAlive(monitor, browserProcessAliveWindow) {
+			_ = a.stopProcessCmd(cmd)
+			startErr := fmt.Errorf("实例启动失败：浏览器进程在启动后不久就退出了。可执行文件：%s。%s", plan.chromeBinaryPath, browserStartFailureHint(monitor))
+			profile.LastError = startErr.Error()
+			return profile, startErr
+		}
+		a.markProfileRunningLocked(input.ProfileID, profile, cmd, cmd.Process.Pid, 0, false, joinBrowserStartWarnings(profile.RuntimeWarning, plan.extensionWarning))
+		a.setBrowserProcessMonitorLocked(input.ProfileID, monitor)
+		if plan.acquiredProxyBridge.valid() {
+			a.bindProfileProxyBridge(input.ProfileID, plan.acquiredProxyBridge)
+			plan.releaseProxyBridge = false
+		}
+		log.Info("实例启动（未启用调试接口）",
+			logger.F("profile_id", input.ProfileID),
+			logger.F("pid", profile.Pid),
+			logger.F("proxy", plan.effectiveProxy),
+			logger.F("args", strings.Join(plan.args, " ")),
+		)
+		a.emitBrowserInstanceStarted(profile, false)
+		cleanup := memoryLimitCleanup
+		memoryLimitCleanup = nil
+		go func() {
+			defer func() {
+				if cleanup != nil {
+					cleanup()
+				}
+			}()
+			a.waitBrowserProcess(input.ProfileID, monitor)
+		}()
+		return profile, nil
+	}
 
 	var lastStartErr error
 	for attempt := 1; attempt <= plan.maxStartAttempts; attempt++ {

@@ -146,6 +146,10 @@ func (a *App) markProfileStoppedLocked(profileId string, profile *BrowserProfile
 		a.launchServer.ClearActiveProfile(profileId)
 	}
 	a.releaseInstanceLaunchSlot(profileId)
+	// 实例服务模式：实例停止后不再保留它的暂停状态和活动时间。
+	if a.instanceStates != nil {
+		a.instanceStates.remove(profileId)
+	}
 }
 
 func (a *App) openBrowserWindowForRunningProfile(profile *BrowserProfile, extraLaunchArgs []string, startURLs []string) error {

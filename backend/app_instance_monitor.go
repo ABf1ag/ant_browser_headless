@@ -31,20 +31,23 @@ func (a *App) waitBrowserProcess(profileId string, monitor *browserProcessMonito
 	a.browserMgr.Mutex.Unlock()
 
 	if wasRunning && debugPort > 0 {
-		snapshot, changed := a.waitForBrowserDebugReadyForMonitor(profileId, debugPort, browserLauncherDetachGraceWindow, monitor)
-		if warningSnapshot, warningChanged := a.finalizeDeferredStartTargetsForMonitor(profileId, debugPort, monitor); warningSnapshot != nil {
-			snapshot = warningSnapshot
-			changed = changed || warningChanged
-		}
-		if snapshot != nil && changed {
-			if !a.browserProcessMonitorIsCurrent(profileId, monitor) {
-				return
+		// 暂停中的实例无法响应调试端口连接：不等待接口就绪，直接转为端口存活检测（检测时会跳过暂停的实例）。
+		if !a.instanceStatePaused(profileId) {
+			snapshot, changed := a.waitForBrowserDebugReadyForMonitor(profileId, debugPort, browserLauncherDetachGraceWindow, monitor)
+			if warningSnapshot, warningChanged := a.finalizeDeferredStartTargetsForMonitor(profileId, debugPort, monitor); warningSnapshot != nil {
+				snapshot = warningSnapshot
+				changed = changed || warningChanged
 			}
-			log.Info("浏览器启动器进程退出后，调试接口延迟就绪",
-				logger.F("profile_id", profileId),
-				logger.F("debug_port", debugPort),
-			)
-			a.emitBrowserInstanceUpdated(snapshot)
+			if snapshot != nil && changed {
+				if !a.browserProcessMonitorIsCurrent(profileId, monitor) {
+					return
+				}
+				log.Info("浏览器启动器进程退出后，调试接口延迟就绪",
+					logger.F("profile_id", profileId),
+					logger.F("debug_port", debugPort),
+				)
+				a.emitBrowserInstanceUpdated(snapshot)
+			}
 		}
 
 		a.browserMgr.Mutex.Lock()
@@ -53,7 +56,11 @@ func (a *App) waitBrowserProcess(profileId string, monitor *browserProcessMonito
 			a.browserMgr.Mutex.Unlock()
 			return
 		}
-		if exists && profile.Running && profile.DebugPort == debugPort && profile.DebugReady && canConnectDebugPort(debugPort, 250*time.Millisecond) {
+		detachable := exists && profile.Running && profile.DebugPort == debugPort && profile.DebugReady
+		if detachable && !a.instanceStatePaused(profileId) {
+			detachable = canConnectDebugPort(debugPort, 250*time.Millisecond)
+		}
+		if detachable {
 			delete(a.browserMgr.BrowserProcesses, profileId)
 			profile.Pid = 0
 			shouldMonitorDetached = true
@@ -110,6 +117,11 @@ func (a *App) waitDetachedBrowser(profileId string, debugPort int, monitor *brow
 		if !a.browserProcessMonitorIsCurrent(profileId, monitor) {
 			return
 		}
+		if a.instanceStatePaused(profileId) {
+			// 暂停中的实例无法响应调试端口连接，不能据此判断它已经退出。
+			time.Sleep(pollInterval)
+			continue
+		}
 		if canConnectDebugPort(debugPort, 250*time.Millisecond) {
 			misses = 0
 			time.Sleep(pollInterval)
@@ -118,6 +130,12 @@ func (a *App) waitDetachedBrowser(profileId string, debugPort int, monitor *brow
 
 		misses++
 		if misses < maxMisses {
+			time.Sleep(pollInterval)
+			continue
+		}
+		// 刚恢复的实例可能还没来得及重新响应调试端口：宽限期内不判定为退出。
+		if a.instanceStateResuming(profileId) {
+			misses--
 			time.Sleep(pollInterval)
 			continue
 		}

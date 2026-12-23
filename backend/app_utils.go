@@ -51,6 +51,20 @@ func nextAvailablePort() (int, error) {
 	return 0, fmt.Errorf("无法分配可用端口")
 }
 
+// isDebugPortAvailable 报告本机端口 port 当前是否空闲（可以绑定）。
+// 只用于实例定义指定了固定 cdpPort 的情况：被占用时直接报错，而不是悄悄换一个端口。
+func isDebugPortAvailable(port int) bool {
+	if port <= 0 || port > 65535 {
+		return false
+	}
+	l, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	_ = l.Close()
+	return true
+}
+
 // ============================================================================
 // 内核初始化
 // ============================================================================
