@@ -147,6 +147,30 @@ func runHeadless(app *App, opts cli.Options) {
 	}
 }
 
+// runServe 以实例服务模式运行后端（ant-chrome serve）：按 YAML 文件管理多个实例，
+// 提供控制接口，直到进程收到退出信号。结束时关闭全部实例后退出。
+func runServe(app *App, opts cli.Options) {
+	app.EnableHeadless()
+	app.SetCLIOverrides(opts)
+
+	// 与无头模式相同：由后端在收到信号后完成完整关闭，避免浏览器子进程成为孤儿进程。
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, headlessSignals()...)
+
+	port := opts.HTTPPort
+	if port == 0 {
+		port = cli.DefaultServeHTTPPort
+	}
+	err := app.RunServe(backend.ServeOptions{
+		InstancesDir: opts.InstancesDir,
+		HTTPPort:     port,
+	}, signals)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "错误: %v\n", err)
+		os.Exit(1)
+	}
+}
+
 func (a *App) BrowserExtensionManualInstallGuide(query string) (backend.BrowserExtensionManualInstallGuide, error) {
 	return a.App.BrowserExtensionManualInstallGuide(query)
 }
@@ -327,6 +351,12 @@ func main() {
 	// 无头模式：不创建窗口，只运行后端，直到收到退出信号。
 	if cliOptions.Headless {
 		runHeadless(app, cliOptions)
+		return
+	}
+
+	// 实例服务模式：一个进程按 YAML 文件管理多个实例，不使用数据库。
+	if cliOptions.Serve {
+		runServe(app, cliOptions)
 		return
 	}
 

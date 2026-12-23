@@ -33,6 +33,14 @@ type LaunchServerAuthConfig struct {
 	Header  string `yaml:"header"`
 }
 
+// ServeConfig 实例服务模式（ant-chrome serve）的配置。
+type ServeConfig struct {
+	// MaxRunning 是全部用户合计可以同时运行的实例数；0 表示不限制。
+	MaxRunning int `yaml:"max_running,omitempty"`
+	// MaxRunningPerUser 是每个用户（owner）可以同时运行的实例数；0 表示不限制。
+	MaxRunningPerUser int `yaml:"max_running_per_user,omitempty"`
+}
+
 type AutomationConfig struct {
 	Enabled               bool   `yaml:"enabled"`
 	InstallPolicy         string `yaml:"install_policy,omitempty"`
@@ -103,6 +111,7 @@ type Config struct {
 	ProxyCheck         ProxyCheckConfig         `yaml:"proxy_check"`
 	ProxySourceRefresh ProxySourceRefreshConfig `yaml:"proxy_source_refresh,omitempty"`
 	LaunchServer       LaunchServerConfig       `yaml:"launch_server"`
+	Serve              ServeConfig              `yaml:"serve,omitempty"`
 	Automation         AutomationConfig         `yaml:"automation"`
 	Backup             BackupConfig             `yaml:"backup"`
 	Update             UpdateConfig             `yaml:"update,omitempty"`

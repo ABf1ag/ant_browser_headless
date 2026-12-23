@@ -6,6 +6,7 @@ import (
 	"os/exec"
 	goruntime "runtime"
 	"strings"
+	"time"
 )
 
 func (a *App) shutdown(ctx context.Context) {
@@ -113,6 +114,8 @@ func (a *App) stopRuntimeServices() {
 			a.speedScheduler.Stop()
 			a.speedScheduler = nil
 		}
+		// 实例服务模式：先恢复暂停中的实例，再让浏览器正常退出；停不下来时由后面的通用清理强制结束。
+		a.stopServeInstances()
 		a.stopTrackedBrowserProcesses()
 		if a.xrayMgr != nil {
 			a.xrayMgr.StopAll()
@@ -171,6 +174,13 @@ func (a *App) stopTrackedBrowserProcesses() {
 
 func (a *App) finalizeShutdown() {
 	a.finalizeOnce.Do(func() {
+		if a.serveServer != nil {
+			// 控制接口先停止监听，避免关闭过程中还有新的启动请求进来。
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			_ = a.serveServer.Shutdown(ctx)
+			cancel()
+			a.serveServer = nil
+		}
 		if a.launchServer != nil {
 			_ = a.launchServer.Stop()
 		}

@@ -10,6 +10,7 @@ import (
 	"ant-chrome/backend/internal/proxy"
 	"ant-chrome/internal/cli"
 	"context"
+	"net/http"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -51,6 +52,12 @@ type App struct {
 	// cliOverrides 是命令行给出的配置覆盖项；startup 每次都会重新读取配置文件，
 	// 所以覆盖必须在读取之后、创建接口服务之前应用，见 ApplyConfigOverrides。
 	cliOverrides *cli.Options
+	// instanceStates 保存实例服务模式下每个实例的运行时信息（暂停状态、最后活动时间）。
+	instanceStates *instanceStateTable
+	// serve 在实例服务模式（ant-chrome serve）下非空，保存实例定义和用户状态。
+	serve *serveStore
+	// serveServer 是实例服务模式的控制接口。
+	serveServer *http.Server
 
 	forceQuit                   bool
 	quitMode                    quitMode
@@ -110,6 +117,7 @@ func NewApp(appRoot string, appVersion ...string) *App {
 		automationTargetCursor:  make(map[string]string),
 		profileWindowMarkers:    make(map[string]*profileWindowMarker),
 		browserProcessMonitors:  make(map[string]*browserProcessMonitor),
+		instanceStates:          newInstanceStateTable(),
 	}
 }
 
