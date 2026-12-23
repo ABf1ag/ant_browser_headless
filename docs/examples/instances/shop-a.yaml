@@ -1,0 +1,32 @@
+id: shop-a
+owner: user-1001
+profileName: 店铺A
+# 留空使用默认内核
+coreId: ""
+# 留空使用 data/<profileId>，同一个 id 重启后对应同一个目录
+userDataDir: ""
+# 代理地址；direct:// 表示直连
+proxyConfig: socks5://127.0.0.1:7890
+cdp: true
+cdpPort: 0
+headless: false
+autostart: false
+warmupOnOnline: true
+idleTimeout: 30m
+stopTimeout: 2h
+fingerprintArgs:
+  - --fingerprint=726451839
+  - --fingerprint-brand=Chrome
+  - --fingerprint-platform=windows
+  - --lang=zh-CN
+  - --accept-lang=zh-CN,zh
+  - --timezone=Asia/Shanghai
+launchArgs:
+  - --disable-sync
+  - --no-first-run
+  - --no-default-browser-check
+  - --disable-blink-features=AutomationControlled
+  - --disable-dev-shm-usage
+startUrls: []
+tags:
+  - 电商
