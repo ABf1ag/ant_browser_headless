@@ -18,6 +18,12 @@ type Options struct {
 	Headless bool
 	// Help 请求打印帮助。
 	Help bool
+	// Serve 以实例服务模式运行：读取实例目录下的 YAML 定义，按 id 提供控制接口，不使用数据库。
+	Serve bool
+	// InstancesDir 是 serve 模式读取实例定义的目录（默认 instances）。
+	InstancesDir string
+	// HTTPPort 是 serve 模式控制接口的监听端口（默认 19876）。
+	HTTPPort int
 	// Start 不启动新的后台进程，而是请求已经在运行的无头进程创建并启动 Profile 描述的实例。
 	// 这样可以一个进程管理多个实例，不受单实例限制的影响。
 	Start bool
@@ -86,12 +92,30 @@ func errf(format string, args ...interface{}) error {
 	return &Error{Message: fmt.Sprintf(format, args...)}
 }
 
+const (
+	// DefaultServeInstancesDir 是 serve 模式默认的实例定义目录（相对应用根目录）。
+	DefaultServeInstancesDir = "instances"
+	// DefaultServeHTTPPort 是 serve 模式控制接口的默认端口。
+	DefaultServeHTTPPort = 19876
+)
+
+// ServeCommand 是实例服务模式的子命令名。
+const ServeCommand = "serve"
+
 // Parse 解析命令行参数（不含程序名）。
 func Parse(args []string) (Options, error) {
 	var opts Options
 	profile := &opts.Profile
 	// 记录哪些列表参数在命令行中出现过，以区分"没给"和"给了空值"。
 	sawFingerprint := false
+
+	// 子命令只能是第一个参数：ant-chrome serve --instances-dir ./instances --http 19876
+	if len(args) > 0 && args[0] == ServeCommand {
+		opts.Serve = true
+		args = args[1:]
+	} else if len(args) > 0 && !strings.HasPrefix(args[0], "-") && args[0] != "-" {
+		return opts, errf("无法识别的参数: %q（参数都需要以 -- 开头）", args[0])
+	}
 
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
@@ -189,6 +213,34 @@ func Parse(args []string) (Options, error) {
 				return opts, errf("参数 --set 的值无效: %q（需要写成 路径=值，例如 logging.level=debug）", value)
 			}
 			opts.Sets = append(opts.Sets, strings.TrimSpace(key)+"="+setValue)
+
+		case "--instances-dir":
+			value, err := takeValue()
+			if err != nil {
+				return opts, err
+			}
+			value = strings.TrimSpace(value)
+			if value == "" {
+				return opts, errf("参数 --instances-dir 的值不能为空")
+			}
+			if len(opts.InstancesDir) > 0 {
+				return opts, errf("参数 --instances-dir 只能指定一次")
+			}
+			opts.InstancesDir = value
+
+		case "--http":
+			value, err := takeValue()
+			if err != nil {
+				return opts, err
+			}
+			port, convErr := strconv.Atoi(strings.TrimSpace(value))
+			if convErr != nil || port < 1 || port > 65535 {
+				return opts, errf("参数 --http 的值无效: %q（需要 1-65535 的整数）", value)
+			}
+			if opts.HTTPPort != 0 {
+				return opts, errf("参数 --http 只能指定一次")
+			}
+			opts.HTTPPort = port
 
 		case "--profile":
 			value, err := takeValue()
@@ -289,6 +341,9 @@ func Parse(args []string) (Options, error) {
 		}
 	}
 
+	if err := validateServeCommand(opts); err != nil {
+		return opts, err
+	}
 	if opts.Launch && !opts.HasProfile() {
 		return opts, errf("参数 --launch 需要同时指定 --profile <名称>")
 	}
@@ -317,6 +372,49 @@ func Parse(args []string) (Options, error) {
 	}
 
 	return opts, nil
+}
+
+// validateServeCommand 检查 serve 子命令与其它参数的组合。
+// serve 模式的实例来自实例目录里的 YAML 文件，按 id 而不是实例名称寻址，
+// 所以描述单个实例的参数（--profile、--proxy、--fingerprint 等）在这里没有意义。
+func validateServeCommand(opts Options) error {
+	if !opts.Serve {
+		for _, item := range []struct {
+			label   string
+			set     bool
+			example string
+		}{
+			{"--instances-dir", opts.InstancesDir != "", "ant-chrome serve --instances-dir ./instances"},
+			{"--http", opts.HTTPPort != 0, "ant-chrome serve --http 19877"},
+		} {
+			if item.set {
+				return errf("参数 %s 只能与子命令 serve 同时使用，例如 %s", item.label, item.example)
+			}
+		}
+		return nil
+	}
+	if opts.Headless {
+		return errf("参数 --headless 与子命令 serve 不能同时使用：serve 本身就不创建窗口")
+	}
+	if opts.Start || opts.Stop || opts.List {
+		return errf("参数 --start / --stop / --list 不能与子命令 serve 同时使用")
+	}
+	if opts.HasProfile() || profileLevelFlagsSet(opts.Profile) {
+		return errf("serve 模式的实例由实例目录中的 YAML 文件定义，不能再使用 --profile、--proxy、--fingerprint、--arg 等实例参数")
+	}
+	if opts.Launch {
+		return errf("参数 --launch 不能与子命令 serve 同时使用；启动实例请调用 POST /api/instances/{id}/start，或在实例 YAML 中设置 autostart: true")
+	}
+	if opts.Port != 0 {
+		return errf("参数 --port 不能与子命令 serve 同时使用；serve 的接口端口用 --http 指定")
+	}
+	return nil
+}
+
+func profileLevelFlagsSet(p ProfileSpec) bool {
+	return p.Name != "" || p.Code != "" || p.UserDataDir != "" || p.CoreID != "" || p.Proxy != "" ||
+		len(p.FingerprintArgs) > 0 || len(p.LaunchArgs) > 0 || len(p.Tags) > 0 ||
+		len(p.StartURLs) > 0 || p.SkipDefaultStartURLs
 }
 
 // validateRemoteCommands 检查 --start / --stop / --list 与其它参数的组合。
@@ -362,6 +460,7 @@ const HelpText = `ant-browser 浏览器实例管理器
   ant-browser                     启动图形界面
   ant-browser --headless [参数]   不创建窗口，只运行后端（本地接口 + 实例管理）
   ant-browser --start [参数]      请求已在运行的无头进程再启动一个实例
+  ant-browser serve [参数]        实例服务：按 YAML 文件管理多个实例，不使用数据库
 
 通用参数:
   --headless                 无界面运行；收到 Ctrl+C 或 SIGTERM 时关闭全部实例后退出
@@ -370,6 +469,33 @@ const HelpText = `ant-browser 浏览器实例管理器
   --set <路径=值>            覆盖配置文件中的任意项，可重复，例如 --set logging.level=debug
   --config <文件>            用指定的配置文件覆盖默认配置，可用来在多套配置之间切换
   -h, --help                 显示本帮助
+
+实例服务（ant-chrome serve）:
+  一个进程管理多个实例。实例由实例目录中的 YAML 文件定义（文件是唯一的事实来源），
+  每个实例有唯一的 id 和所属用户 owner，控制接口按 id 寻址。默认不启动任何实例，
+  由接口调用、autostart、用户上线预热来启动；闲置的实例会被自动暂停、再自动停止。
+    ant-chrome serve --instances-dir ./instances --http 19876
+  --instances-dir <目录>     实例定义目录（默认 instances，相对应用根目录）
+  --http <端口>              控制接口端口（默认 19876；也可用 --api-key 启用鉴权）
+  实例 YAML 的字段见仓库 docs/serve-mode.md。常用接口:
+    GET    /api/health
+    GET    /api/instances                      列表（含状态、pid、debugPort、lastActivityAt）
+    POST   /api/instances                      创建（写 YAML，不启动）
+    GET    /api/instances/{id}                 详情
+    PUT    /api/instances/{id}                 更新（重写 YAML）
+    DELETE /api/instances/{id}                 删除（先停止；?purge=true 连数据目录一起删）
+    POST   /api/instances/{id}/start           启动，body 可带 {"startUrls": [...], "launchArgs": [...]}
+    POST   /api/instances/{id}/stop            停止
+    POST   /api/instances/{id}/restart         重启
+    POST   /api/instances/{id}/pause           暂停（冻结进程，保留内存中的状态）
+    POST   /api/instances/{id}/resume          恢复
+    POST   /api/instances/{id}/reload          重新读取 YAML（?restart=true 时立即重启）
+    POST   /api/instances/{id}/reseed          更换指纹种子并重启
+    GET    /api/instances/{id}/logs            启动日志与最近的错误
+    POST   /api/users/{owner}/online           用户上线，预热其 warmupOnOnline 实例
+    POST   /api/users/{owner}/offline          用户下线，缩短其实例的闲置时限
+    GET    /api/users/{owner}/instances        按用户列出实例
+  注意：同一时间只能运行一个 ant-browser 进程；serve 进程运行期间，不要再启动图形界面或 --headless。
 
 同时运行多个实例（一个进程管理多个实例）:
   程序同一时间只允许一个进程运行。要再启动一个实例，不要再次运行 --headless，
@@ -405,6 +531,12 @@ const HelpText = `ant-browser 浏览器实例管理器
   ant-browser --start --port 19876 --profile shop3 --fingerprint --fingerprint-platform=windows
   ant-browser --list --port 19876                                        查看全部实例
   ant-browser --stop --port 19876 --profile shop2                        关闭其中一个实例
+
+实例服务:
+  ant-chrome serve                                            用默认目录 instances 和端口 19876 启动
+  ant-chrome serve --instances-dir /srv/ant/instances --http 19877 --api-key secret
+  curl -s http://127.0.0.1:19876/api/instances | head                          查看全部实例
+  curl -s -X POST http://127.0.0.1:19876/api/instances/shop-a/start           启动一个实例
 
 说明:
   --config <文件>: 文件里写了的项会覆盖默认配置，没写的项保持默认值；它只对本次运行生效，
