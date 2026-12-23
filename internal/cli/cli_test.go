@@ -195,3 +195,69 @@ func TestParseConfigFileErrors(t *testing.T) {
 		}
 	}
 }
+
+func TestParseRemoteCommands(t *testing.T) {
+	opts, err := Parse([]string{"--start", "--port", "19876", "--profile", "shop2"})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if !opts.Start || opts.Stop || opts.List || opts.Headless {
+		t.Errorf("flags = start=%v stop=%v list=%v headless=%v", opts.Start, opts.Stop, opts.List, opts.Headless)
+	}
+	if opts.Port != 19876 || opts.Profile.Name != "shop2" {
+		t.Errorf("port = %d, profile = %q", opts.Port, opts.Profile.Name)
+	}
+
+	// --start 可以带实例参数和 --launch，它们会原样交给已在运行的无头进程。
+	opts, err = Parse([]string{
+		"--start", "--port=19877", "--api-key", "secret", "--profile", "shop3", "--launch",
+		"--fingerprint", "--fingerprint-platform=windows", "--arg", "--no-sandbox",
+		"--url", "https://example.com", "--proxy", "socks5://127.0.0.1:1080", "--tag", "a",
+	})
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	if opts.Port != 19877 || opts.APIKey != "secret" || !opts.Launch {
+		t.Errorf("port = %d, api key set = %v, launch = %v", opts.Port, opts.APIKey != "", opts.Launch)
+	}
+	if len(opts.Profile.FingerprintArgs) != 1 || len(opts.Profile.LaunchArgs) != 1 || len(opts.Profile.StartURLs) != 1 {
+		t.Errorf("profile = %+v", opts.Profile)
+	}
+
+	// --list 不需要实例名；--stop 需要。
+	opts, err = Parse([]string{"--list", "--port", "19876"})
+	if err != nil || !opts.List || opts.Start || opts.Stop {
+		t.Errorf("Parse(--list): list=%v err=%v", opts.List, err)
+	}
+	if opts, err = Parse([]string{"--stop", "--port", "19876", "--profile", "shop2"}); err != nil || !opts.Stop {
+		t.Errorf("Parse(--stop): stop=%v err=%v", opts.Stop, err)
+	}
+}
+
+func TestParseRemoteCommandErrors(t *testing.T) {
+	for _, args := range [][]string{
+		{"--start"},                                                    // 缺少端口和实例
+		{"--start", "--profile", "shop2"},                              // 缺少端口
+		{"--start", "--port", "19876"},                                 // 缺少实例
+		{"--list", "--port", "19876", "--profile", "shop2"},            // --list 不接受实例
+		{"--stop", "--port", "19876"},                                  // 缺少实例
+		{"--headless", "--start", "--port", "19876", "--profile", "a"}, // 不能与 --headless 同时使用
+		{"--start", "--stop", "--port", "19876", "--profile", "a"},     // 只能选用其中一个
+		{"--start", "--port", "19876", "--profile", "a", "--config", "x.yaml"},
+		{"--start", "--port", "19876", "--profile", "a", "--set", "logging.level=debug"},
+		{"--list", "--port", "19876", "--set", "logging.level=debug"},
+		{"--start=x", "--port", "19876", "--profile", "a"},
+	} {
+		if _, err := Parse(args); err == nil {
+			t.Errorf("Parse(%v) succeeded, want an error", args)
+		}
+	}
+}
+
+func TestHelpTextMentionsRemoteCommands(t *testing.T) {
+	for _, text := range []string{"--start", "--stop", "--list"} {
+		if !strings.Contains(HelpText, text) {
+			t.Errorf("help text does not mention %s", text)
+		}
+	}
+}

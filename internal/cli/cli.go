@@ -18,6 +18,13 @@ type Options struct {
 	Headless bool
 	// Help 请求打印帮助。
 	Help bool
+	// Start 不启动新的后台进程，而是请求已经在运行的无头进程创建并启动 Profile 描述的实例。
+	// 这样可以一个进程管理多个实例，不受单实例限制的影响。
+	Start bool
+	// Stop 请求已经在运行的无头进程关闭 Profile 描述的实例。
+	Stop bool
+	// List 请求已经在运行的无头进程列出全部实例。
+	List bool
 
 	// Port 覆盖 launch_server.port（本地接口端口）。
 	Port int
@@ -111,6 +118,24 @@ func Parse(args []string) (Options, error) {
 				return opts, errf("参数 --headless 不接受值")
 			}
 			opts.Headless = true
+
+		case "--start":
+			if hasInline {
+				return opts, errf("参数 --start 不接受值")
+			}
+			opts.Start = true
+
+		case "--stop":
+			if hasInline {
+				return opts, errf("参数 --stop 不接受值")
+			}
+			opts.Stop = true
+
+		case "--list":
+			if hasInline {
+				return opts, errf("参数 --list 不接受值")
+			}
+			opts.List = true
 
 		case "-h", "--help":
 			if hasInline {
@@ -267,6 +292,9 @@ func Parse(args []string) (Options, error) {
 	if opts.Launch && !opts.HasProfile() {
 		return opts, errf("参数 --launch 需要同时指定 --profile <名称>")
 	}
+	if err := validateRemoteCommands(opts); err != nil {
+		return opts, err
+	}
 	// LaunchArgs / StartURLs / Code 等实例级参数在没有 --profile 时无处应用，直接报错，
 	// 避免用户以为配置已生效。
 	for _, item := range []struct {
@@ -291,12 +319,49 @@ func Parse(args []string) (Options, error) {
 	return opts, nil
 }
 
+// validateRemoteCommands 检查 --start / --stop / --list 与其它参数的组合。
+// 这三个参数都是请求已在运行的无头进程办事，本身不启动后台进程。
+func validateRemoteCommands(opts Options) error {
+	remote := opts.Start || opts.Stop || opts.List
+	if !remote {
+		return nil
+	}
+	if opts.Headless {
+		return errf("参数 --start / --stop / --list 用于请求已经在运行的无头进程，不能再与 --headless 同时使用")
+	}
+	if opts.Port == 0 {
+		return errf("参数 --start / --stop / --list 需要同时指定 --port <端口>（无头进程监听的端口）")
+	}
+	count := 0
+	for _, on := range []bool{opts.Start, opts.Stop, opts.List} {
+		if on {
+			count++
+		}
+	}
+	if count > 1 {
+		return errf("参数 --start、--stop、--list 只能选用其中一个")
+	}
+	if (opts.Start || opts.Stop) && !opts.HasProfile() {
+		return errf("参数 --start / --stop 需要同时指定 --profile <名称>")
+	}
+	if opts.List && opts.HasProfile() {
+		return errf("参数 --list 列出全部实例，不需要也不能指定 --profile")
+	}
+	// 配置只会在无头进程启动时读取一次，之后再请求它时无法更换配置。
+	// 直接报错，避免用户以为配置文件里的参数已经作用到新实例上。
+	if opts.ConfigFile != "" || len(opts.Sets) > 0 {
+		return errf("参数 --config / --set 只能与 --headless 同时使用；要更换配置，请重新启动无头进程")
+	}
+	return nil
+}
+
 // HelpText 是 --help 的输出。
 const HelpText = `ant-browser 浏览器实例管理器
 
 用法:
   ant-browser                     启动图形界面
   ant-browser --headless [参数]   不创建窗口，只运行后端（本地接口 + 实例管理）
+  ant-browser --start [参数]      请求已在运行的无头进程再启动一个实例
 
 通用参数:
   --headless                 无界面运行；收到 Ctrl+C 或 SIGTERM 时关闭全部实例后退出
@@ -305,6 +370,15 @@ const HelpText = `ant-browser 浏览器实例管理器
   --set <路径=值>            覆盖配置文件中的任意项，可重复，例如 --set logging.level=debug
   --config <文件>            用指定的配置文件覆盖默认配置，可用来在多套配置之间切换
   -h, --help                 显示本帮助
+
+同时运行多个实例（一个进程管理多个实例）:
+  程序同一时间只允许一个进程运行。要再启动一个实例，不要再次运行 --headless，
+  而是用下面的参数请求已经在运行的无头进程；--port 写该进程监听的端口。
+  --start                    启动 --profile 描述的实例（不存在则创建），实例参数与下面相同
+  --stop                     关闭 --profile 描述的实例
+  --list                     列出全部实例和它们的运行状态
+  注意：无头进程只在启动时读取一次配置文件，所以 --start 不能搭配 --config 和 --set；
+        新建的实例使用无头进程启动时的默认指纹参数和启动参数。
 
 实例参数（描述一个实例；不存在则创建，同名已存在则更新其配置）:
   --profile <名称>           实例名称
@@ -324,6 +398,13 @@ const HelpText = `ant-browser 浏览器实例管理器
   ant-browser --headless --profile shop1 --code SHOP1 --proxy socks5://127.0.0.1:1080 --launch
   ant-browser --headless --profile shop1 --arg --no-sandbox --url https://example.com --launch
   ant-browser --headless --config ./profiles/win-chrome.yaml --profile shop1 --launch
+
+同时运行多个实例:
+  ant-browser --headless --port 19876 --profile shop1 --launch          第一个终端：启动进程和第一个实例
+  ant-browser --start --port 19876 --profile shop2                      第二个终端：再启动一个实例
+  ant-browser --start --port 19876 --profile shop3 --fingerprint --fingerprint-platform=windows
+  ant-browser --list --port 19876                                        查看全部实例
+  ant-browser --stop --port 19876 --profile shop2                        关闭其中一个实例
 
 说明:
   --config <文件>: 文件里写了的项会覆盖默认配置，没写的项保持默认值；它只对本次运行生效，

@@ -15,6 +15,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"time"
 
@@ -95,6 +96,40 @@ func (a *App) shouldBlockClose(ctx context.Context) bool {
 	return backend.ShouldBlockClose(a.App, ctx)
 }
 
+// runRemoteCommand 请求已经在运行的无头进程启动、关闭或列出实例，并把结果打印到终端。
+// 返回进程退出码：0 成功，1 失败。
+func runRemoteCommand(opts cli.Options) int {
+	result := backend.RunRemoteCommand(opts)
+	if result.Err != nil {
+		fmt.Fprintf(os.Stderr, "错误: %v\n", result.Err)
+		return 1
+	}
+
+	switch {
+	case opts.List:
+		if len(result.Instances) == 0 {
+			fmt.Println("没有实例")
+			return 0
+		}
+		fmt.Printf("%-24s %-12s %-10s %-6s %s\n", "名称", "启动码", "状态", "端口", "实例ID")
+		for _, item := range result.Instances {
+			state := "已停止"
+			port := "-"
+			if item.Running {
+				state = "运行中"
+				port = strconv.Itoa(item.DebugPort)
+			}
+			fmt.Printf("%-24s %-12s %-10s %-6s %s\n", item.Name, item.LaunchCode, state, port, item.ID)
+		}
+	case opts.Stop:
+		fmt.Printf("已关闭实例 %s\n", result.Instance.Name)
+	default:
+		fmt.Printf("已启动实例 %s（启动码 %s，调试端口 %d）\n",
+			result.Instance.Name, result.Instance.LaunchCode, result.Instance.DebugPort)
+	}
+	return 0
+}
+
 // runHeadless 在不创建 GUI 窗口的情况下运行后端，直到进程收到退出信号。
 // 结束时会连同浏览器实例、代理内核一起完整关闭，然后以对应退出码结束进程。
 func runHeadless(app *App, opts cli.Options) {
@@ -170,6 +205,12 @@ func main() {
 	if cliOptions.Help {
 		fmt.Print(cli.HelpText)
 		return
+	}
+
+	// --start / --stop / --list 只请求已经在运行的无头进程，不启动后台进程。
+	// 必须放在单实例检查之前处理：本机已有实例运行时，后面的流程会直接退出。
+	if cliOptions.Start || cliOptions.Stop || cliOptions.List {
+		os.Exit(runRemoteCommand(cliOptions))
 	}
 
 	defer func() {
