@@ -1,7 +1,8 @@
 name: Publish All Platforms
 
-# 一次性打包 Windows / Linux / macOS，Linux 和 Windows 成功后创建 tag 并发布 Release。
-# macOS 包是可选的：macOS 构建失败或被取消时照常发布其他平台，只是不包含缺失的 macOS 包。
+# 打包 Windows / Linux，全部成功后创建 tag 并发布 Release。
+# 不包含 macOS：macOS 构建机器经常长时间排队，会拖住其他平台的发布。
+# 需要 macOS 包时手动运行 "Publish macOS Packages" 工作流。
 # 手动触发：Actions -> Publish All Platforms -> Run workflow（version 留空则读 wails.json）。
 
 on:
@@ -72,20 +73,9 @@ jobs:
     with:
       version: ${{ needs.version.outputs.value }}
 
-  macos:
-    name: Build macOS
-    needs: version
-    uses: ./.github/workflows/publish-macos.yml
-    with:
-      version: ${{ needs.version.outputs.value }}
-
   release:
     name: Create tag and release
-    needs: [version, windows, linux, macos]
-    # macOS 的构建机器（尤其是 Intel 版）经常长时间排队，直至被平台取消。
-    # Linux 和 Windows 必须成功；macOS 未成功时照常发布，只是不包含缺失的 macOS 包。
-    # 下面的"检查发布产物"步骤会核对必需的安装包，缺任何一个都不会发布。
-    if: ${{ !cancelled() && needs.version.result == 'success' && needs.linux.result == 'success' && needs.windows.result == 'success' }}
+    needs: [version, windows, linux]
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout
@@ -97,8 +87,7 @@ jobs:
           path: release-artifacts
           merge-multiple: true
 
-      # macOS 包是可选的（它的构建机器可能一直排不上队）；Linux 和 Windows 的包必须齐全。
-      # 这里显式核对，避免在构建失败时发布一个残缺的版本。
+      # 发布前核对 Linux 和 Windows 的安装包是否齐全，避免发布残缺的版本。
       - name: Check release artifacts
         shell: bash
         run: |
@@ -114,11 +103,6 @@ jobs:
             if ! ls $pattern >/dev/null 2>&1; then
               echo "::error::缺少必需的发布产物：$pattern"
               status=1
-            fi
-          done
-          for pattern in 'AntBrowser-*-macos-amd64.zip' 'AntBrowser-*-macos-arm64.zip'; do
-            if ! ls $pattern >/dev/null 2>&1; then
-              echo "::warning::未生成 macOS 包（$pattern），本次发布不包含它"
             fi
           done
           echo "本次发布的产物："
